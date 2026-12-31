@@ -532,19 +532,20 @@ function calculateTotals(transactions) {
 }
 
 function buildBudgetModel(income, categoryExpenses) {
-  const fixedCategories = [
-    "Alimentación",
-    "Teléfono celular",
-    "Combustible",
-    "Peajes",
-    "Seguro de tarjeta",
-    "Comida mascotas (Mango, Chifu)",
-    "Veterinaria / Salud mascotas",
-    "Salud / MediSmart",
-    "Dentista",
-    "CrossFit",
-    "Familia / Apoyo familiar",
-  ];
+const fixedCategories = [
+  "Alquiler casa",
+  "Alimentación",
+  "Teléfono celular",
+  "Combustible",
+  "Peajes",
+  "Seguro de tarjeta",
+  "Comida mascotas (Mango, Chifu)",
+  "Veterinaria / Salud mascotas",
+  "Salud / MediSmart",
+  "Dentista",
+  "CrossFit",
+  "Familia / Apoyo familiar",
+];
 
   const variableCategories = [
     "Salidas y Restaurantes",
