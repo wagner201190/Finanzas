@@ -1,6 +1,5 @@
-
-const SUPABASE_URL = "https://rycnbxfzyzlrewfjrpsm.supabase.co"; // CORRECTO
-const SUPABASE_ANON_KEY = "sb_publishable_56eR83WRQbWmqkxqrG2o6Q_TyWghan8"; 
+const SUPABASE_URL = "https://rycnbxfzyzlrewfjrpsm.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_56eR83WRQbWmqkxqrG2o6Q_TyWghan8";
 
 // Inicializar cliente de Supabase (usando el script CDN en el HTML)
 const { createClient } = supabase;
@@ -14,8 +13,8 @@ const defaultState = {
       amount: 850000,
       type: "expense",
       person: "Ambos",
-      category: "Hogar",
-      date: "2026-03-25",
+      category: "Hogar y Varios",
+      date: "2027-01-05",
     },
     {
       id: "demo-2",
@@ -24,22 +23,22 @@ const defaultState = {
       type: "income",
       person: "Yennifer",
       category: "Salario",
-      date: "2026-03-24",
+      date: "2027-01-03",
     },
     {
       id: "demo-3",
-      description: "Mercado de la semana",
-      amount: 132400,
+      description: "Alimento Mango y Chifu",
+      amount: 45000,
       type: "expense",
       person: "Li",
-      category: "Comida",
-      date: "2026-03-26",
+      category: "Comida mascotas (Mango, Chifu)",
+      date: "2027-01-12",
     },
   ],
   goals: [
     {
       id: "goal-1",
-      name: "Viaje juntos",
+      name: "Viaje a Europa 2027",
       target: 2400000,
       saved: 900000,
     },
@@ -52,6 +51,9 @@ let state = {
 };
 
 let editingTransactionId = null;
+let selectedMonth = "2027-01"; // Mes activo para resumen, balance y 50/30/20
+let historyFilterMonth = "2027-01"; // Filtro de calendario en Historial ("" = ver todos)
+let isInitialized = false;
 
 const currencyFormatter = new Intl.NumberFormat("es-CR", {
   style: "currency",
@@ -65,6 +67,12 @@ const goalDialog = document.querySelector("#goal-dialog");
 const addGoalBtn = document.querySelector("#add-goal-btn");
 const closeGoalBtn = document.querySelector("#close-goal-btn");
 const clearDataBtn = document.querySelector("#clear-data-btn");
+
+const activeMonthSelect = document.querySelector("#active-month-select");
+const historyMonthFilter = document.querySelector("#history-month-filter");
+const clearHistoryFilterBtn = document.querySelector("#clear-history-filter-btn");
+const exportBtn = document.querySelector("#export-btn");
+const exportMenu = document.querySelector("#export-menu");
 
 const netBalanceElement = document.querySelector("#net-balance");
 const incomeTotalElement = document.querySelector("#income-total");
@@ -82,7 +90,15 @@ let cancelEditBtn = document.querySelector("#cancel-edit-btn");
 initialize();
 
 async function initialize() {
-  transactionForm.date.value = new Date().toISOString().slice(0, 10);
+  if (isInitialized) return;
+  isInitialized = true;
+
+  selectedMonth = activeMonthSelect ? activeMonthSelect.value : "2027-01";
+  historyFilterMonth = selectedMonth;
+  if (historyMonthFilter) {
+    historyMonthFilter.value = historyFilterMonth;
+  }
+  setDefaultDateForSelectedMonth();
 
   if (!cancelEditBtn) {
     cancelEditBtn = document.createElement("button");
@@ -94,6 +110,59 @@ async function initialize() {
     transactionForm.appendChild(cancelEditBtn);
 
     cancelEditBtn.addEventListener("click", resetTransactionForm);
+  }
+
+  if (activeMonthSelect) {
+    activeMonthSelect.addEventListener("change", () => {
+      selectedMonth = activeMonthSelect.value;
+      historyFilterMonth = selectedMonth;
+      if (historyMonthFilter) {
+        historyMonthFilter.value = selectedMonth;
+      }
+      if (!editingTransactionId) {
+        setDefaultDateForSelectedMonth();
+      }
+      render();
+    });
+  }
+
+  if (historyMonthFilter) {
+    historyMonthFilter.addEventListener("change", () => {
+      historyFilterMonth = historyMonthFilter.value;
+      render();
+    });
+  }
+
+  if (clearHistoryFilterBtn) {
+    clearHistoryFilterBtn.addEventListener("click", () => {
+      historyFilterMonth = "";
+      if (historyMonthFilter) {
+        historyMonthFilter.value = "";
+      }
+      render();
+    });
+  }
+
+  if (exportBtn && exportMenu) {
+    exportBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const isOpen = exportMenu.classList.toggle("open");
+      exportBtn.setAttribute("aria-expanded", String(isOpen));
+    });
+
+    exportMenu.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLButtonElement)) return;
+      const format = target.dataset.export;
+      exportMenu.classList.remove("open");
+      exportBtn.setAttribute("aria-expanded", "false");
+      handleExport(format);
+    });
+
+    document.addEventListener("click", () => {
+      exportMenu.classList.remove("open");
+      exportBtn.setAttribute("aria-expanded", "false");
+    });
   }
 
   transactionForm.addEventListener("submit", handleTransactionSubmit);
@@ -109,25 +178,43 @@ async function initialize() {
   render();
 
   // Escuchar cambios en tiempo real desde Supabase (para que se sincronice con Yennifer)
-  db.channel('public:transactions')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'transactions' }, async () => {
+  db.channel("public:transactions")
+    .on("postgres_changes", { event: "*", schema: "public", table: "transactions" }, async () => {
       await loadState();
       render();
     })
     .subscribe();
 
-  db.channel('public:goals')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'goals' }, async () => {
+  db.channel("public:goals")
+    .on("postgres_changes", { event: "*", schema: "public", table: "goals" }, async () => {
       await loadState();
       render();
     })
     .subscribe();
 }
 
+function setDefaultDateForSelectedMonth() {
+  const today = new Date();
+  const currentMonthStr = today.toISOString().slice(0, 7);
+  if (currentMonthStr === selectedMonth) {
+    transactionForm.date.value = today.toISOString().slice(0, 10);
+  } else {
+    transactionForm.date.value = `${selectedMonth}-01`;
+  }
+}
+
+function getTransactionsForMonth(monthStr) {
+  if (!monthStr) return state.transactions;
+  return state.transactions.filter((tx) => String(tx.date || "").startsWith(monthStr));
+}
+
 async function loadState() {
   try {
-    const { data: txData, error: txError } = await db.from('transactions').select('*').order('date', { ascending: false });
-    const { data: goalData, error: goalError } = await db.from('goals').select('*');
+    const { data: txData, error: txError } = await db
+      .from("transactions")
+      .select("*")
+      .order("date", { ascending: false });
+    const { data: goalData, error: goalError } = await db.from("goals").select("*");
 
     if (txError || goalError) {
       console.error("Error al cargar de Supabase:", txError || goalError);
@@ -140,13 +227,13 @@ async function loadState() {
     // Si está totalmente vacío, cargamos datos por defecto una vez
     if (state.transactions.length === 0 && state.goals.length === 0) {
       for (const t of defaultState.transactions) {
-        await db.from('transactions').insert([t]);
+        await db.from("transactions").insert([t]);
       }
       for (const g of defaultState.goals) {
-        await db.from('goals').insert([g]);
+        await db.from("goals").insert([g]);
       }
-      const { data: newTx } = await db.from('transactions').select('*');
-      const { data: newGoal } = await db.from('goals').select('*');
+      const { data: newTx } = await db.from("transactions").select("*");
+      const { data: newGoal } = await db.from("goals").select("*");
       state.transactions = newTx || [];
       state.goals = newGoal || [];
     }
@@ -171,18 +258,16 @@ async function handleTransactionSubmit(event) {
   }
 
   if (editingTransactionId) {
-    // Actualizar en Supabase
     const { error } = await db
-      .from('transactions')
+      .from("transactions")
       .update({ description, amount, type, person, category, date })
-      .eq('id', editingTransactionId);
+      .eq("id", editingTransactionId);
 
     if (error) {
       alert("Error al actualizar la transacción");
       return;
     }
   } else {
-    // Insertar nuevo en Supabase
     const newTransaction = {
       description,
       amount,
@@ -191,7 +276,7 @@ async function handleTransactionSubmit(event) {
       category,
       date,
     };
-    const { error } = await db.from('transactions').insert([newTransaction]);
+    const { error } = await db.from("transactions").insert([newTransaction]);
     if (error) {
       alert("Error al guardar la transacción");
       return;
@@ -206,7 +291,7 @@ async function handleTransactionSubmit(event) {
 function resetTransactionForm() {
   editingTransactionId = null;
   transactionForm.reset();
-  transactionForm.date.value = new Date().toISOString().slice(0, 10);
+  setDefaultDateForSelectedMonth();
   submitBtn.textContent = "Guardar movimiento";
   if (cancelEditBtn) {
     cancelEditBtn.style.display = "none";
@@ -227,7 +312,7 @@ async function handleTransactionActions(event) {
   }
 
   if (action === "delete") {
-    const { error } = await db.from('transactions').delete().eq('id', transactionId);
+    const { error } = await db.from("transactions").delete().eq("id", transactionId);
     if (error) {
       alert("Error al eliminar");
       return;
@@ -270,7 +355,7 @@ async function handleGoalSubmit(event) {
     return;
   }
 
-  const { error } = await db.from('goals').insert([goal]);
+  const { error } = await db.from("goals").insert([goal]);
   if (error) {
     alert("Error al crear meta");
     return;
@@ -310,7 +395,7 @@ async function handleGoalActions(event) {
     newSaved = Math.max(0, goal.saved - step);
   }
 
-  const { error } = await db.from('goals').update({ saved: newSaved }).eq('id', goalId);
+  const { error } = await db.from("goals").update({ saved: newSaved }).eq("id", goalId);
   if (error) {
     alert("Error al actualizar meta");
     return;
@@ -323,15 +408,14 @@ async function handleGoalActions(event) {
 async function resetDemoData() {
   if (!confirm("¿Deseas reiniciar los datos de prueba?")) return;
 
-  // Borrar todo de las tablas de Supabase
-  await db.from('transactions').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-  await db.from('goals').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+  await db.from("transactions").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+  await db.from("goals").delete().neq("id", "00000000-0000-0000-0000-000000000000");
 
   for (const t of defaultState.transactions) {
-    await db.from('transactions').insert([t]);
+    await db.from("transactions").insert([t]);
   }
   for (const g of defaultState.goals) {
-    await db.from('goals').insert([g]);
+    await db.from("goals").insert([g]);
   }
 
   resetTransactionForm();
@@ -339,8 +423,62 @@ async function resetDemoData() {
   render();
 }
 
+function handleExport(format) {
+  if (format === "print" || format === "pdf") {
+    window.print();
+    return;
+  }
+
+  if (format === "excel") {
+    const activeTransactions = getTransactionsForMonth(historyFilterMonth || selectedMonth);
+    const label = historyFilterMonth || selectedMonth || "todos";
+    const rows = activeTransactions.map((tx) => ({
+      Fecha: tx.date,
+      Descripción: tx.description,
+      Tipo: tx.type === "income" ? "Ingreso" : "Gasto",
+      Categoría: tx.category,
+      Persona: tx.person,
+      Monto_CRC: Number(tx.amount),
+    }));
+
+    if (typeof XLSX !== "undefined") {
+      const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Mensaje: "Sin movimientos" }]);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Movimientos");
+
+      const goalsRows = state.goals.map((g) => ({
+        Meta: g.name,
+        Ahorrado_CRC: Number(g.saved),
+        Objetivo_CRC: Number(g.target),
+      }));
+      const wsGoals = XLSX.utils.json_to_sheet(goalsRows.length ? goalsRows : [{ Mensaje: "Sin metas" }]);
+      XLSX.utils.book_append_sheet(wb, wsGoals, "Metas");
+
+      XLSX.writeFile(wb, `Finanzas_${label}.xlsx`);
+    } else {
+      const header = "Fecha,Descripción,Tipo,Categoría,Persona,Monto (CRC)";
+      const csvRows = rows.map(
+        (r) =>
+          `"${r.Fecha}","${String(r.Descripción).replaceAll('"', '""')}","${r.Tipo}","${r.Categoría}","${r.Persona}",${r.Monto_CRC}`
+      );
+      const csvContent = "\uFEFF" + [header, ...csvRows].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Finanzas_${label}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }
+  }
+}
+
 function render() {
-  const totals = calculateTotals();
+  const monthTransactions = getTransactionsForMonth(selectedMonth);
+  const totals = calculateTotals(monthTransactions);
+
   netBalanceElement.textContent = formatCurrency(totals.balance);
   incomeTotalElement.textContent = formatCurrency(totals.income);
   expenseTotalElement.textContent = formatCurrency(totals.expense);
@@ -349,10 +487,12 @@ function render() {
   topSpendingElement.innerHTML = renderTopSpending(totals.topCategories);
   goalsListElement.innerHTML = renderGoals();
   categorySummaryElement.innerHTML = renderCategorySummary(totals.categoryExpenses);
-  transactionListElement.innerHTML = renderTransactions();
+
+  const historyTransactions = getTransactionsForMonth(historyFilterMonth);
+  transactionListElement.innerHTML = renderTransactions(historyTransactions);
 }
 
-function calculateTotals() {
+function calculateTotals(transactions) {
   const totals = {
     income: 0,
     expense: 0,
@@ -367,7 +507,7 @@ function calculateTotals() {
     budgetModel: [],
   };
 
-  for (const transaction of state.transactions) {
+  for (const transaction of transactions) {
     if (!totals.byPerson[transaction.person]) {
       totals.byPerson[transaction.person] = { income: 0, expense: 0 };
     }
@@ -392,9 +532,39 @@ function calculateTotals() {
 }
 
 function buildBudgetModel(income, categoryExpenses) {
-  const fixedCategories = ["Hogar", "Salud", "Transporte"];
-  const variableCategories = ["Comida", "Ocio", "Extra"];
-  const savingsCategories = ["Ahorro"];
+  const fixedCategories = [
+    "Alimentación",
+    "Teléfono celular",
+    "Combustible",
+    "Peajes",
+    "Seguro de tarjeta",
+    "Comida mascotas (Mango, Chifu)",
+    "Veterinaria / Salud mascotas",
+    "Salud / MediSmart",
+    "Dentista",
+    "CrossFit",
+    "Familia / Apoyo familiar",
+  ];
+
+  const variableCategories = [
+    "Salidas y Restaurantes",
+    "Compras personales (temu)",
+    "Hogar y Varios",
+    "Belleza y Cuidado Personal (Cabello, Uñas, Skincare)",
+    "Suscripción Spotify",
+    "Suscripción Netflix",
+    "Suscripción Progra / IA",
+    "LavaCar",
+    "Uber / Transporte ocasional",
+    "Regalos / Celebraciones",
+    "Donaciones / Donate",
+    "Otros imprevistos menores",
+  ];
+
+  const savingsCategories = [
+    "Viaje a Europa 2027",
+    "Ahorro General",
+  ];
 
   const fixedSpent = sumCategories(categoryExpenses, fixedCategories);
   const variableSpent = sumCategories(categoryExpenses, variableCategories);
@@ -407,7 +577,8 @@ function buildBudgetModel(income, categoryExpenses) {
       targetPercent: 50,
       targetAmount: income * 0.5,
       currentAmount: fixedSpent,
-      description: "Hogar, salud y transporte.",
+      description:
+        "Alimentación, teléfono, combustible, peajes, seguro, mascotas, salud, dentista, CrossFit y familia.",
     },
     {
       icon: "🎯",
@@ -415,7 +586,8 @@ function buildBudgetModel(income, categoryExpenses) {
       targetPercent: 30,
       targetAmount: income * 0.3,
       currentAmount: variableSpent,
-      description: "Comida, ocio y extras.",
+      description:
+        "Salidas, compras, hogar, belleza, suscripciones, LavaCar, Uber, regalos, donaciones e imprevistos.",
     },
     {
       icon: "🌱",
@@ -423,7 +595,7 @@ function buildBudgetModel(income, categoryExpenses) {
       targetPercent: 20,
       targetAmount: income * 0.2,
       currentAmount: savingsSpent,
-      description: "Ahorro registrado dentro de la app.",
+      description: "Viaje a Europa 2027 y Ahorro General.",
     },
   ];
 }
@@ -454,7 +626,7 @@ function renderPersonSummary(byPerson) {
 
 function renderBudgetRules(totals) {
   if (!totals.income) {
-    return `<p class="meta">Agreguen un ingreso para activar la distribucion 50 / 30 / 20.</p>`;
+    return `<p class="meta">Agreguen un ingreso en este mes para activar la distribución 50 / 30 / 20.</p>`;
   }
 
   return totals.budgetModel
@@ -484,7 +656,7 @@ function renderBudgetRules(totals) {
 
 function renderTopSpending(topCategories) {
   if (!topCategories.length) {
-    return `<p class="meta">Todavia no hay gastos para analizar.</p>`;
+    return `<p class="meta">Todavía no hay gastos en este mes para analizar.</p>`;
   }
 
   return topCategories
@@ -504,7 +676,7 @@ function renderTopSpending(topCategories) {
 
 function renderGoals() {
   if (!state.goals.length) {
-    return `<p class="meta">Todavia no hay metas de ahorro.</p>`;
+    return `<p class="meta">Todavía no hay metas de ahorro.</p>`;
   }
 
   return state.goals
@@ -535,7 +707,7 @@ function renderCategorySummary(categoryExpenses) {
   const entries = Object.entries(categoryExpenses).sort((a, b) => b[1] - a[1]);
 
   if (!entries.length) {
-    return `<p class="meta">Todavia no hay gastos por categoria para resumir.</p>`;
+    return `<p class="meta">Todavía no hay gastos por categoría en este mes.</p>`;
   }
 
   return entries
@@ -550,12 +722,12 @@ function renderCategorySummary(categoryExpenses) {
     .join("");
 }
 
-function renderTransactions() {
-  if (!state.transactions.length) {
-    return `<p class="meta">Aun no hay movimientos registrados.</p>`;
+function renderTransactions(transactions) {
+  if (!transactions.length) {
+    return `<p class="meta">No hay movimientos registrados para el filtro seleccionado.</p>`;
   }
 
-  return state.transactions
+  return transactions
     .slice()
     .sort((a, b) => new Date(b.date) - new Date(a.date))
     .map((transaction) => {
